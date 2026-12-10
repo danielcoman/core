@@ -282,27 +282,20 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
 
     @callback
     @override
-    def async_update_state(self, event: ItemEvent, obj_id: str) -> None:
-        """Update entity state.
+    def async_signal_reachable_callback(self) -> None:
+        """Update availability without treating cached data as a new sighting."""
+        self._async_process_update(None)
 
-        Remove heartbeat check if hub connection state has changed
-         and entity is unavailable.
-        Update is_connected.
-        Schedule new heartbeat check if connected.
-        """
+    @callback
+    @override
+    def async_update_state(self, event: ItemEvent, obj_id: str) -> None:
+        """Update connection and expiry from client data."""
         description = self.entity_description
         hub = self.hub
 
         if event is ItemEvent.CHANGED:
             # Prioritize normal data updates over events
             self._ignore_events = True
-
-        elif event is ItemEvent.ADDED and not self.available:
-            # From unifi.entity.async_signal_reachable_callback
-            # Controller connection state has changed and entity is unavailable
-            # Cancel heartbeat
-            hub.remove_heartbeat(self.unique_id)
-            return
 
         obj_id = self._obj_id
         if is_connected := description.is_connected_fn(hub, obj_id):
@@ -321,17 +314,14 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
             return
 
         hub = self.hub
-        if event.key in self._event_is_on:
-            hub.remove_heartbeat(self.unique_id)
-            self._is_connected = True
-            self.async_write_ha_state()
-            return
-
         hub.update_heartbeat(
             self.unique_id,
             dt_util.utcnow()
             + self.entity_description.heartbeat_timedelta_fn(hub, obj_id),
         )
+        if event.key in self._event_is_on:
+            self._is_connected = True
+            self.async_write_ha_state()
 
     @override
     async def async_added_to_hass(self) -> None:

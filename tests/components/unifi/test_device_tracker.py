@@ -527,6 +527,80 @@ async def test_hub_state_change(
     assert hass.states.get("device_tracker.switch_1").state == STATE_HOME
 
 
+@pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("message", "payload"),
+    [
+        pytest.param(MessageKey.CLIENT, WIRELESS_CLIENT_1, id="client-data"),
+        pytest.param(
+            MessageKey.EVENT,
+            {
+                "user": WIRELESS_CLIENT_1["mac"],
+                "key": EventKey.WIRELESS_CLIENT_CONNECTED,
+                "subsystem": "wlan",
+                "site_id": "site_id",
+                "time": 1587752927000,
+                "datetime": "2020-04-24T18:28:47Z",
+                "_id": "5ea32ff730c49e00f90dca1a",
+            },
+            id="connection-event",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("outage_seconds", "expected_on_reconnect"),
+    [
+        pytest.param(60, STATE_HOME, id="before-timeout"),
+        pytest.param(DEFAULT_DETECTION_TIME + 1, STATE_NOT_HOME, id="after-timeout"),
+    ],
+)
+async def test_client_away_timeout_survives_reconnect(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+    mock_websocket_message: WebsocketMessageMock,
+    mock_websocket_state: WebsocketStateManager,
+    message: MessageKey,
+    payload: dict[str, Any],
+    outage_seconds: int,
+    expected_on_reconnect: str,
+) -> None:
+    """A client missing on reconnect expires at its original away deadline."""
+    entity_id = "device_tracker.ws_client_1"
+    last_seen = dt_util.utcnow()
+    client_payload.append(WIRELESS_CLIENT_1.copy())
+    await config_entry_factory()
+
+    mock_websocket_message(
+        message=message, data=payload | {"last_seen": dt_util.as_timestamp(last_seen)}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    await mock_websocket_state.disconnect()
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    client_payload.clear()
+    aioclient_mock.clear_requests()
+    freezer.tick(timedelta(seconds=outage_seconds))
+    await mock_websocket_state.reconnect()
+    assert hass.states.get(entity_id).state == expected_on_reconnect
+
+    freezer.move_to(last_seen + timedelta(seconds=DEFAULT_DETECTION_TIME + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+    mock_websocket_message(
+        message=MessageKey.CLIENT,
+        data=WIRELESS_CLIENT_1 | {"last_seen": dt_util.as_timestamp(dt_util.utcnow())},
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_option_ssid_filter(
     hass: HomeAssistant,

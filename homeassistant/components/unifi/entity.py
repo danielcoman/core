@@ -470,7 +470,9 @@ class UnifiEntity[HandlerT: APIHandler, ItemT: ApiItem](Entity):
         self._async_process_update(event)
 
     @callback
-    def _async_process_update(self, event: ItemEvent = ItemEvent.CHANGED) -> None:
+    def _async_process_update(
+        self, event: ItemEvent | None = ItemEvent.CHANGED
+    ) -> None:
         """Update the entity state from the handler."""
         handler = self.entity_description.api_handler_fn(self.api)
         if self._obj_id not in handler:
@@ -484,7 +486,8 @@ class UnifiEntity[HandlerT: APIHandler, ItemT: ApiItem](Entity):
             return
 
         self._attr_available = description.available_fn(self.hub, self._obj_id)
-        self.async_update_state(event, self._obj_id)
+        if event is not None:
+            self.async_update_state(event, self._obj_id)
         self.async_write_ha_state()
 
     @callback
